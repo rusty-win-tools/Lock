@@ -1,8 +1,23 @@
-# Rusty Lock
+<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Lock: Find the application keeping a file open"></p>
+<h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Lock</h1>
+<p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#inspect-a-selection">Inspect a selection</a> &middot; <a href="#build-and-test">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Lock/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
-![Rusty Lock](docs/images/banner.svg)
+Find out which apps Windows reports as using a file or folder. Drop in a file, review the matching processes and recheck after closing the document. Lock never stops a process.
 
-See which processes Windows Restart Manager reports for a file or folder. [Download Rusty Lock](https://github.com/rusty-win-tools/Lock/releases/latest) for Windows x64 or ARM64, extract the archive, and run `Lock.exe`.
+## Windows downloads
+
+Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+
+| Your PC | Installer | Portable |
+| --- | --- | --- |
+| Intel or AMD (x64) | [Install x64](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-x64.msi) | [x64 ZIP](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-x64.zip) |
+| Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-arm64.zip) |
+
+- **Installer:** Close the app before updating. Run the MSI, then open **Rusty Lock** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
+- **Portable:** Extract the ZIP to a folder and run `Lock.exe`. No setup is required.
+
+The [latest release](https://github.com/rusty-win-tools/Lock/releases/latest) includes standalone executables and checksums.
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
 
 ## Inspect a selection
 
@@ -29,3 +44,16 @@ cargo test --locked
 ```
 
 Tests hold and release their own disposable files in the project directory and verify the actual Restart Manager results. The release script checks formatting, tests, lints and packages the executable. Use `.\release.ps1 -Architecture arm64` with the matching target and MSVC tools for ARM64.
+
+### Build the Windows installer
+
+From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+
+```powershell
+.\release.ps1 -Architecture x64
+.\installer\build.ps1 -Architecture x64
+```
+
+Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
+in a temporary folder and checks the packaged executable against the ZIP before writing
+the MSI to `dist`.
