@@ -20,17 +20,21 @@ public sealed partial class MainWindow
     {
         public readonly TextBlock Status = Label("");
         public readonly TextBlock Note = Caption("");
-        public readonly CheckBox Repeat = new() { Content = "Refresh every 10 s" };
+        public readonly CheckBox Repeat = new() { Content = "Refresh every 10 s", MinWidth = 0 };
         public readonly ProgressBar Progress = new() { IsIndeterminate = true };
         public readonly Button Recheck = new() { Content = "Recheck" };
-        public readonly StackPanel Stop = Line();
+        public readonly Panel Stop = RustyUi.Toolbar();
+        public readonly Button Clear = new() { Content = "Clear selection" };
         public readonly Button Review = new() { Content = "Review issues", Visibility = Visibility.Collapsed };
         public readonly TextBox Search = new();
+        public readonly Button Reset = IconButton("\uE711", "Clear search and filters");
         public readonly ListView List = new();
+        public readonly Border Results = new() { Style = StyleFor("Card"), Padding = new Thickness(8) };
+        public readonly ScrollViewer Empty = new();
         public readonly StackPanel Details = new() { Spacing = 10 };
         public readonly ScrollViewer Reader = new();
         public readonly TextBlock Count = Caption("");
-        public readonly StackPanel Pager = Line();
+        public readonly Panel Pager = RustyUi.Toolbar();
         public readonly Button Previous = IconButton("\uE76B", "Previous results");
         public readonly Button Next = IconButton("\uE76C", "Next results");
         public int[] Matches = [];
@@ -42,7 +46,9 @@ public sealed partial class MainWindow
     private readonly Inspection[] views = [new(), new(), new()];
     private readonly List<string> roots = [];
     private readonly HashSet<string> folderInputs = [];
-    private readonly CheckBox onlyBusy = new() { Content = "In use only" };
+    private readonly CheckBox onlyBusy = new() { Content = "In use only", MinWidth = 0 };
+    private readonly Button removeInput = new() { Content = "Remove" };
+    private readonly StackPanel issues = new() { Spacing = 8 };
     private readonly DispatcherTimer autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
     private Report? report;
     private string? checkedAt;
@@ -50,13 +56,6 @@ public sealed partial class MainWindow
     private double? percent;
     private bool repeat, rebuilding, editingSelection;
     private TaskCompletionSource? pending;
-
-    private static StackPanel Line(params FrameworkElement[] children)
-    {
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var item in children) line.Children.Add(item);
-        return line;
-    }
 
     private static TextBlock Paragraph(string text) => new()
     {
@@ -143,55 +142,78 @@ public sealed partial class MainWindow
     private void MakeView(int index, string title, string glyph, string placeholder)
     {
         var view = views[index];
+        var addFiles = ActionButton("Add files", () => Pick(false), true);
+        var addFolders = ActionButton("Add folders", () => Pick(true));
+        var stop = ActionButton("Stop", StopInspection);
+        ToolTipService.SetToolTip(addFiles, "Add local files (Ctrl+O)");
+        ToolTipService.SetToolTip(addFolders, "Add local folders (Ctrl+Shift+O)");
+        ToolTipService.SetToolTip(view.Recheck, "Inspect the current selection (F5)");
+        ToolTipService.SetToolTip(stop, "Stop inspection and automatic refresh (Esc)");
+        ToolTipService.SetToolTip(view.Clear, "Clear all inputs and results without deleting files");
         view.Recheck.Click += async (_, _) => await GuardAsync(Inspect);
-        view.Stop.Children.Add(ActionButton("Stop", StopInspection));
-        view.Review.Click += (_, _) => GoTo(Selection);
+        view.Clear.Click += async (_, _) => await GuardAsync(() => Remove(true));
+        view.Stop.Children.Add(stop);
+        view.Review.Click += (_, _) => ReviewSelection();
         view.Repeat.Click += (_, _) => SetRepeat(view.Repeat.IsChecked == true);
         var grid = new Grid { RowSpacing = 10 };
+        view.Status.TextWrapping = view.Note.TextWrapping = TextWrapping.Wrap;
+        view.Status.TextTrimming = view.Note.TextTrimming = TextTrimming.None;
         var status = new StackPanel { Spacing = 3, Children = { view.Status, view.Note } };
-        Put(grid, Card(Row(new FontIcon { Glyph = "\uE72E" }, status, Line(view.Review, view.Repeat))));
-        Put(grid, view.Progress);
+        var live = Row(new FontIcon { Glyph = "\uE72E", FontSize = 18 }, status, RustyUi.Toolbar(view.Review, view.Repeat));
+        var summary = Card(new StackPanel { Spacing = 6, Children = { live, view.Progress } });
+        summary.Padding = new Thickness(14, 9, 14, 9);
+        Put(grid, summary);
+        AutomationProperties.SetName(view.Progress, "File inspection progress");
         view.Search.PlaceholderText = placeholder;
         AutomationProperties.SetName(view.Search, placeholder);
+        ToolTipService.SetToolTip(view.Search, $"{placeholder} (Ctrl+F)");
         AutomationProperties.SetName(view.List, title);
+        AutomationProperties.SetName(view.Reader, $"{title} details");
         view.Search.TextChanged += (_, _) => Filter(index);
-        var actions = Line();
+        var actions = RustyUi.Toolbar();
         if (index == Files) actions.Children.Add(onlyBusy);
         if (index == Selection)
         {
-            actions.Children.Add(ActionButton("Remove", () => Remove(false)));
+            removeInput.Click += async (_, _) => await GuardAsync(() => Remove(false));
+            ToolTipService.SetToolTip(removeInput, "Remove this input from the selection (Delete)");
+            actions.Children.Add(removeInput);
         }
-        var reset = IconButton("\uE711", "Clear search and filters");
-        reset.Click += (_, _) => { view.Search.Text = ""; if (index == Files) onlyBusy.IsChecked = false; };
-        actions.Children.Add(reset);
+        view.Reset.Click += (_, _) => { view.Search.Text = ""; if (index == Files) onlyBusy.IsChecked = false; };
+        actions.Children.Add(view.Reset);
         Put(grid, Row(new FontIcon { Glyph = "\uE721", FontSize = 16 }, view.Search, actions));
-        var split = new Grid { ColumnSpacing = 12 };
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star) });
-        var list = new Grid { RowSpacing = 8 };
+        var list = new Grid { RowSpacing = 4 };
+        Put(list, ResultHeader(index));
         Put(list, view.List, true);
         view.Previous.Click += (_, _) => Page(index, -1);
         view.Next.Click += (_, _) => Page(index, 1);
         view.Pager.Children.Add(view.Previous);
         view.Pager.Children.Add(view.Next);
+        view.Count.VerticalAlignment = VerticalAlignment.Center;
         Put(list, Row(new Grid(), view.Count, view.Pager));
-        split.Children.Add(Card(list));
+        view.Results.Child = list;
+        var results = new Grid { Children = { view.Results, view.Empty } };
         view.Reader.Content = view.Details;
         var detail = Card(view.Reader);
-        Grid.SetColumn(detail, 1);
-        split.Children.Add(detail);
-        Put(grid, split, true);
+        const double breakpoint = 680;
+        var split = RustyUi.Pair(results, detail, breakpoint, 1.25);
+        var workspace = new ScrollViewer { Content = split };
+        workspace.SizeChanged += (_, args) =>
+        {
+            var size = args.NewSize;
+            results.Height = detail.Height = Math.Max(216, size.Width < breakpoint ? (size.Height - 12) / 2 : size.Height);
+        };
+        Put(grid, workspace, true);
         view.List.SelectionChanged += (_, _) =>
         {
             if (rebuilding) return;
             view.Selected = view.List.SelectedItem is ListViewItem { Tag: int selected } ? selected : -1;
             ShowDetail(index);
         };
-        var scope = Caption("Windows reports file use, not necessarily an exclusive lock. A scan can miss other locks or permission problems.");
+        var scope = Caption("Windows reports file use, not necessarily an exclusive lock. Other locks and permission problems can go undetected.");
         scope.TextWrapping = TextWrapping.Wrap;
+        scope.TextTrimming = TextTrimming.None;
         Put(grid, scope);
-        AddPage(title, glyph, grid, commands: Line(ActionButton("Add files", () => Pick(false), true),
-            ActionButton("Add folders", () => Pick(true)), view.Recheck, view.Stop, ActionButton("Clear", () => Remove(true))));
+        AddPage(title, glyph, grid, commands: RustyUi.Toolbar(addFiles, addFolders, view.Recheck, view.Stop, view.Clear));
     }
 
     private Task Pick(bool folder) => AddInputs(async () =>
@@ -370,14 +392,13 @@ public sealed partial class MainWindow
 
     private void UpdateStatus()
     {
-        string summary = roots.Count == 0 ? "Drop files or folders to inspect" : $"{roots.Count:N0} selected · choose Recheck";
+        string summary = roots.Count == 0 ? "Inspect file use" : $"{roots.Count:N0} selected · Recheck to inspect";
         string note = "Read-only inspection with Windows Restart Manager";
         if (report is { } data)
         {
             string prefix = data.Stopped ? "Stopped · " : data.IssueCount > 0 ? "Partial · " : "";
-            summary = $"{prefix}{data.Processes.Length:N0} processes · {data.InUse:N0} of {data.Files.Length:N0} files in use";
-            note = $"Checked {checkedAt} · {roots.Count:N0} inputs · {data.IssueCount:N0} issues";
-            if (data.IssueCount > 0) note += " · See Selection";
+            summary = $"{prefix}Files in use: {data.InUse:N0} / {data.Files.Length:N0} · Processes: {data.Processes.Length:N0}";
+            note = $"Checked {checkedAt} · Selected: {roots.Count:N0} · Issues: {data.IssueCount:N0}";
         }
         foreach (var page in views)
         {
@@ -388,8 +409,8 @@ public sealed partial class MainWindow
             page.Progress.IsIndeterminate = !percent.HasValue;
             page.Progress.Value = percent ?? 0;
             page.Review.Visibility = ShowIf(page != views[Selection] && report is { IssueCount: > 0 } or { Stopped: true });
-            page.Recheck.IsEnabled = roots.Count > 0;
-            page.Repeat.IsEnabled = roots.Count > 0;
+            page.Review.Content = report is { IssueCount: > 0 } ? "Review issues" : "Review selection";
+            page.Clear.IsEnabled = page.Recheck.IsEnabled = page.Repeat.IsEnabled = roots.Count > 0;
         }
     }
 
