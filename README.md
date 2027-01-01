@@ -1,5 +1,10 @@
 <p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Lock: Find the application keeping a file open"></p>
 <h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Lock</h1>
+<p align="center">
+  <a href="https://github.com/rusty-win-tools/Lock/actions/workflows/windows.yml"><img src="https://github.com/rusty-win-tools/Lock/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI and release"></a>
+  <a href="https://github.com/rusty-win-tools/Lock/actions/workflows/security.yml"><img src="https://github.com/rusty-win-tools/Lock/actions/workflows/security.yml/badge.svg?branch=main" alt="Repository security"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
 <p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#inspect-a-selection">Inspect a selection</a> &middot; <a href="#build-and-test">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Lock/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
 Find out which apps Windows reports as using a file or folder. Drop in a file, review the matching processes and recheck after closing the document. Lock never stops a process.
@@ -14,12 +19,12 @@ Choose the download that matches **Settings > System > About > System type**. No
 | Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Lock/releases/latest/download/Lock-windows-arm64.zip) |
 
 - **Installer:** Close the app before updating. Run the MSI, then open **Rusty Lock** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
-- **Portable:** Extract the ZIP to a folder and run `Lock.exe`. No setup is required.
+- **Portable:** Extract the **entire ZIP** into a new folder and run `Lock.exe`. Keep `rusty-lock-engine.exe`, the runtime, resources and subfolders together.
 
-The [latest release](https://github.com/rusty-win-tools/Lock/releases/latest) includes standalone executables and checksums.
-To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
-`Get-FileHash .\Lock-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
-Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
+Both formats contain the WinUI 3 app, its local Rust engine, .NET and the Windows App SDK.
+`Lock.exe` alone is not a portable copy. To check the download in PowerShell, run
+`Get-FileHash .\Lock-windows-x64.msi -Algorithm SHA256`, replacing the filename with your MSI or ZIP.
+Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win-tools/Lock/releases/latest/download/SHA256SUMS.txt) from the same release.
 
 ## Inspect a selection
 
@@ -34,7 +39,7 @@ Lock does not terminate processes, stop services, close handles or change file p
 
 Folders are expanded recursively to regular files, not registered as directories. Links, junctions and other reparse points (including some cloud placeholders) are skipped. Scans are bounded to 10,000 files or 25,000 entries; partial scans and the first 32 issues are shown. Lock queries files in batches and narrows positive groups down to individual files. Large or heavily used folders can take time.
 
-Selected paths and results are held in memory, not logged or sent to a server. Windows receives the file paths through Restart Manager. Opening a network location can contact its file server. The app stores appearance settings and a session lock for launches without arguments under `%LOCALAPPDATA%\Lock`. Clipboard copies are explicit.
+Selected paths and results are held in memory, not logged or sent to a server. Windows receives the file paths through Restart Manager. Opening a network location can contact its file server. The app stores appearance settings and a session lock for launches without arguments under `%LOCALAPPDATA%\Rusty\Lock.WinUI`. Clipboard copies are explicit.
 
 ## Worksets and offline guide
 
@@ -52,22 +57,27 @@ or unsaved changes. Review the list and use **Open inputs in this view** to send
 it through the normal drop handler. Existing format and item limits still apply.
 Removing a workset never removes source files.
 
-## WinUI 3 preview
+## WinUI 3 and local builds
 
-The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
-and Worksets under `%LOCALAPPDATA%\Rusty\Lock.WinUI`. The release downloads
-still use the original interface; some features and shortcuts differ.
+The Windows downloads use WinUI 3 and a local Rust engine. Settings and
+Worksets live in `%LOCALAPPDATA%\Rusty\Lock.WinUI`, separate from the classic app.
 
-From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+For a framework-dependent build, use the .NET 10 SDK, Windows App Runtime 2, stable Rust
 for MSVC, Visual C++ tools and the Windows SDK:
 
 ```powershell
-dotnet build .\winui\RustyLock.csproj -c Release -r win-x64
+dotnet build .\winui\RustyLock.csproj -c Release -r win-x64 -p:Platform=x64
 cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
 ```
 
-Open `RustyLock.exe` in the build output. Keep `rusty-lock-engine.exe` and
+Open `Lock.exe` in the build output. Keep `rusty-lock-engine.exe` and
 the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
+For a self-contained build, run `.\release.ps1` from the repository root.
+It checks the Rust engine, publishes the WinUI project and verifies the ZIP
+under `dist`. The root Cargo project also contains the classic interface.
+GitHub Actions builds x64 and ARM64, checks the installers against the ZIPs,
+and publishes both formats and checksums only for the PR merge at the tip of `main`.
 
 ## Build and test
 
@@ -78,11 +88,11 @@ cargo test --locked
 .\release.ps1
 ```
 
-Tests hold and release their own disposable files in the project directory and verify the actual Restart Manager results. The release script checks formatting, tests, lints and packages the executable. Use `.\release.ps1 -Architecture arm64` with the matching target and MSVC tools for ARM64.
+Tests hold and release their own disposable files in the project directory and verify the actual Restart Manager results. The release script checks formatting, tests, lints and packages the complete WinUI application. Use `.\release.ps1 -Architecture arm64` with the matching target and MSVC tools for ARM64.
 
 ### Build the Windows installer
 
-From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+From the repository root in PowerShell 7.3 or later, with the .NET 10 SDK:
 
 ```powershell
 .\release.ps1 -Architecture x64
@@ -90,5 +100,5 @@ From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newe
 ```
 
 Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
-in a temporary folder and checks the packaged executable against the ZIP before writing
+in a temporary folder and checks every installed file against the ZIP before writing
 the MSI to `dist`.
